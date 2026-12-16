@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Classic Low-Poly Dungeon Elf</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#171817}
+  canvas{display:block;image-rendering:pixelated}
+  #hint{position:fixed;left:12px;bottom:10px;color:#b9b5a8;font:12px/1.4 monospace;
+    text-shadow:1px 1px #000;pointer-events:none;opacity:.8}
+</style>
+</head>
+<body>
+<div id="hint">DRAG TO ROTATE · SCROLL TO ZOOM · IDLE ANIMATION</div>
+<div id="error" style="display:none;position:fixed;left:10px;right:10px;top:10px;padding:12px;background:#641c1c;color:white;font:13px/1.45 monospace;z-index:100;white-space:pre-wrap"></div>
+<script>
+window.addEventListener('error',e=>{
+ const el=document.getElementById('error');
+ if(el){el.style.display='block';el.textContent='3D viewer error: '+(e.message||'Unknown JavaScript error');}
+});
+window.addEventListener('unhandledrejection',e=>{
+ const el=document.getElementById('error');
+ if(el){el.style.display='block';el.textContent='3D viewer error: '+String(e.reason);}
+});
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+
+if (!window.THREE) {
+  document.body.insertAdjacentHTML('beforeend',
+    '<div style="position:fixed;top:12px;left:12px;right:12px;padding:14px;background:#5a1717;color:white;font:14px monospace;z-index:99">Three.js failed to load. Check your internet connection and reload this page.</div>');
+  throw new Error('Three.js CDN failed to load');
+}
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x171918);
+scene.fog = new THREE.Fog(0x171918, 8, 19);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth/innerHeight, 0.1, 80);
+camera.position.set(4.6, 3.1, 7.7);
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({
+    antialias:false,
+    alpha:false,
+    powerPreference:'low-power',
+    failIfMajorPerformanceCaveat:false
+  });
+} catch (e) {
+  document.body.insertAdjacentHTML('beforeend',
+    '<div style="position:fixed;inset:12px;padding:16px;background:#5a1717;color:white;font:14px/1.5 monospace;z-index:99;white-space:pre-wrap">WebGL could not start on this browser/device. Try opening this file in Safari or Chrome rather than an in-app preview.\\n\\n'+String(e)+'</div>');
+  throw e;
+}
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.outputEncoding = THREE.sRGBEncoding;
+// Disable shadow maps on mobile for broader WebGL compatibility and smoother rendering.
+renderer.shadowMap.enabled = false;
+document.body.appendChild(renderer.domElement);
+
+const target = new THREE.Vector3(0,1.75,0);
+let orbitRadius = camera.position.distanceTo(target);
+let orbitTheta = Math.atan2(camera.position.x-target.x,camera.position.z-target.z);
+let orbitPhi = Math.acos((camera.position.y-target.y)/orbitRadius);
+let dragging = false, lastX = 0, lastY = 0, pinchDistance = 0;
+function applyCameraOrbit(){
+  orbitPhi = Math.max(0.18,Math.min(Math.PI*0.48,orbitPhi));
+  orbitRadius = Math.max(4.2,Math.min(13,orbitRadius));
+  camera.position.set(
+    target.x + orbitRadius*Math.sin(orbitPhi)*Math.sin(orbitTheta),
+    target.y + orbitRadius*Math.cos(orbitPhi),
+    target.z + orbitRadius*Math.sin(orbitPhi)*Math.cos(orbitTheta)
+  );
+  camera.lookAt(target);
+}
+renderer.domElement.style.touchAction='none';
+renderer.domElement.addEventListener('pointerdown',e=>{
+  dragging=true; lastX=e.clientX; lastY=e.clientY;
+  renderer.domElement.setPointerCapture(e.pointerId);
+});
+renderer.domElement.addEventListener('pointermove',e=>{
+  if(!dragging)return;
+  const dx=e.clientX-lastX, dy=e.clientY-lastY;
+  lastX=e.clientX; lastY=e.clientY;
+  orbitTheta-=dx*0.008;
+  orbitPhi-=dy*0.008;
+  applyCameraOrbit();
+});
+renderer.domElement.addEventListener('pointerup',()=>dragging=false);
+renderer.domElement.addEventListener('pointercancel',()=>dragging=false);
+renderer.domElement.addEventListener('wheel',e=>{
+  orbitRadius+=e.deltaY*0.006; applyCameraOrbit();
+},{passive:true});
+applyCameraOrbit();
+
+scene.add(new THREE.HemisphereLight(0x9da6c0,0x30271d,0.72));
+const key = new THREE.DirectionalLight(0xffe2b0,1.35);
+key.position.set(-3.5,7,4); key.castShadow=true;
+key.shadow.mapSize.set(512,512); key.shadow.camera.left=-5; key.shadow.camera.right=5;
+key.shadow.camera.top=7; key.shadow.camera.bottom=-4; scene.add(key);
+const fill = new THREE.DirectionalLight(0x586aa8,0.48);
+fill.position.set(4,3,-4); scene.add(fill);
+
+function pixelTexture(base, accent, kind='noise') {
+  const c=document.createElement('canvas'); c.width=c.height=64;
+  const x=c.getContext('2d'); x.fillStyle=base; x.fillRect(0,0,64,64);
+  // Small, deliberately irregular 2x2/4x4 pixel marks: no filtering or mipmaps.
+  if(kind==='mail'){
+    for(let y=1;y<64;y+=6) for(let xx=1+(Math.floor(y/6)%2)*3;xx<64;xx+=6){
+      x.fillStyle=accent; x.fillRect(xx,y,3,2);
+      x.fillStyle='#17191d'; x.fillRect(xx+1,y+2,2,2);
+      x.fillStyle='#77777a'; x.fillRect(xx+3,y+1,1,2);
+    }
+  } else {
+    for(let i=0;i<260;i++){
+      const xx=Math.floor(Math.random()*32)*2, yy=Math.floor(Math.random()*32)*2;
+      x.fillStyle=(Math.random()>.52?accent:base); x.fillRect(xx,yy,2,2);
+    }
+  }
+  const t=new THREE.CanvasTexture(c); t.magFilter=THREE.NearestFilter;
+  t.minFilter=THREE.NearestFilter; t.generateMipmaps=false; t.wrapS=t.wrapT=THREE.RepeatWrapping;
+  return t;
+}
+const tex={
+ mail:pixelTexture('#303034','#858184','mail'),
+ skin:pixelTexture('#303b83','#5867ad'),
+ hair:pixelTexture('#d1d0c8','#f4f0df'),
+ leather:pixelTexture('#30231f','#665044'),
+ red:pixelTexture('#421d24','#9a3933')
+};
+function mat(color, map=null, extra={}) {
+ return new THREE.MeshLambertMaterial({color, map, flatShading:true, ...extra});
+}
+const M={
+ skin:mat(0x5965a6,tex.skin), skinDark:mat(0x343e79),
+ mail:mat(0xb0a9a0,tex.mail), mailDark:mat(0x39383a),
+ hair:mat(0xe1dfd5,tex.hair), hairShadow:mat(0xaaa9a2),
+ leather:mat(0x514039,tex.leather), leatherDark:mat(0x302722),
+ red:mat(0x742c30,tex.red), redLight:mat(0xa34b43),
+ gold:mat(0x98774a), iron:mat(0x55565a), ironHi:mat(0x858486),
+ eye:mat(0x8c252d), black:mat(0x15151a), lip:mat(0x6b465d)
+};
+const root=new THREE.Group(); scene.add(root);
+const dwarfGroup=new THREE.Group(); root.add(dwarfGroup);
+const torso=new THREE.Group(); dwarfGroup.add(torso);
+const headGroup=new THREE.Group(); dwarfGroup.add(headGroup);
+const armLeft=new THREE.Group(), armRight=new THREE.Group();
+const legLeft=new THREE.Group(), legRight=new THREE.Group();
+dwarfGroup.add(armLeft,armRight,legLeft,legRight);
+
+function mesh(g,m,parent,pos=[0,0,0],rot=[0,0,0]){
+ const o=new THREE.Mesh(g,m); o.position.set(...pos); o.rotation.set(...rot);
+ o.castShadow=true; o.receiveShadow=true; parent.add(o); return o;
+}
+function box(parent,pos,scale,m,rot=[0,0,0]){
+ const o=mesh(new THREE.BoxGeometry(...scale),m,parent,pos,rot); return o;
+}
+function cyl(parent,a,b,r1,r2,segments,m,pos,rot=[0,0,0]){
+ const g=new THREE.CylinderGeometry(r1,r2,b,segments,1,false);
+ return mesh(g,m,parent,pos,rot);
+}
+function link(parent,p1,p2,r1,r2,segments,m){
+ const A=new THREE.Vector3(...p1), B=new THREE.Vector3(...p2), d=B.clone().sub(A);
+ const o=mesh(new THREE.CylinderGeometry(r2,r1,d.length(),segments,1),m,parent,A.clone().add(B).multiplyScalar(.5).toArray());
+ o.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize()); return o;
+}
+function wedge(parent,pos,scale,m,rot=[0,0,0]){
+ const g=new THREE.CylinderGeometry(scale[0],scale[1],scale[2],4,1,false);
+ return mesh(g,m,parent,pos,rot);
+}
+
+// Legs: long, angular blue-violet limbs with polygonal knees and shin planes.
+for(const [group,x] of [[legLeft,-.205],[legRight,.205]]){
+ link(group,[0,.99,0],[0,.48,0],.115,.09,5,M.skin);
+ box(group,[0,.98,.012],[.19,.15,.17],M.skinDark,[.08,0,0]);
+ link(group,[0,.47,0],[0,.13,.015],.09,.075,5,M.skin);
+ box(group,[0,.47,.02],[.15,.13,.16],M.skinDark);
+ // foot and red sandal
+ box(group,[0,.075,.105],[.19,.13,.34],M.red,[.12,0,0]);
+ box(group,[0,.13,.105],[.18,.045,.32],M.redLight,[.12,0,0]);
+ box(group,[0,.19,.045],[.18,.055,.08],M.red);
+ box(group,[0,.19,.16],[.18,.045,.07],M.red);
+ box(group,[0,.20,.105],[.045,.055,.23],M.redLight);
+ group.position.x=x; group.position.y=.0;
+}
+
+// Mail skirt / tunic lower panel, broad shoulders and compact torso.
+const chest=mesh(new THREE.CylinderGeometry(.37,.34,.78,7,1,false),M.mail,torso,[0,2.18,0]);
+chest.scale.set(1.05,1,0.72);
+const skirt=mesh(new THREE.CylinderGeometry(.39,.46,.83,7,1,false),M.mail,torso,[0,1.48,0]);
+skirt.scale.z=.76;
+cyl(torso,0,.1,.37,.37,7,M.mailDark,[0,1.88,0]);
+box(torso,[0,1.88,.286],[.74,.12,.035],M.leather,[0,0,0]);
+box(torso,[0,1.88,.31],[.13,.14,.045],M.gold);
+for(let i=0;i<4;i++){
+ box(torso,[-.25+i*.16,1.37,.33],[.045,.55,.035],M.leather,[0,0,(i%2?-.08:.08)]);
+}
+box(torso,[0,1.08,0],[.72,.09,.54],M.mailDark);
+
+// Neck and head: angular planar face, tapered jaw, wedge nose.
+cyl(headGroup,0,.28,.13,.13,5,M.skin,[0,2.69,0]);
+const skull=mesh(new THREE.CylinderGeometry(.245,.19,.48,6,1,false),M.skin,headGroup,[0,3.12,0]);
+skull.scale.z=.77;
+box(headGroup,[0,2.94,.015],[.29,.18,.28],M.skin,[0,0,0]);
+box(headGroup,[0,2.90,.11],[.18,.07,.10],M.skinDark);
+wedge(headGroup,[0,3.16,.205],[.055,.025,.17],M.skinDark,[Math.PI/2,0,0]);
+// cheek planes and brow ridges
+for(const s of [-1,1]){
+ box(headGroup,[s*.145,3.10,.15],[.12,.16,.045],M.skinDark,[0,0,s*.24]);
+ box(headGroup,[s*.105,3.20,.204],[.10,.035,.035],M.skin,[0,0,s*-.13]);
+ box(headGroup,[s*.095,3.13,.218],[.055,.035,.018],M.eye);
+ box(headGroup,[s*.095,3.13,.231],[.022,.027,.012],M.black);
+ box(headGroup,[s*.095,3.145,.239],[.012,.012,.008],M.ironHi);
+ box(headGroup,[s*.105,3.00,.205],[.08,.018,.025],M.lip,[0,0,s*-.12]);
+ // pointed elf ears
+ const ear=mesh(new THREE.ConeGeometry(.105,.31,3),M.skin,headGroup,[s*.30,3.12,0],[0,0,s*-Math.PI/2]);
+ ear.scale.set(1,.62,.42);
+}
+// White stiff hair cap and long angular side locks.
+mesh(new THREE.IcosahedronGeometry(.265,0),M.hair,headGroup,[0,3.36,-.015]).scale.set(1,.62,.78);
+for(const s of [-1,1]){
+ link(headGroup,[s*.19,3.35,-.06],[s*.27,2.72,-.04],.105,.075,4,M.hair);
+ link(headGroup,[s*.23,3.19,-.03],[s*.30,2.78,.0],.085,.055,4,M.hairShadow);
+ // rear hair slab
+ link(headGroup,[s*.17,3.38,-.12],[s*.24,2.88,-.18],.12,.08,4,M.hair);
+}
+// Hairline crest facets
+box(headGroup,[0,3.43,.035],[.30,.07,.17],M.hair,[0,0,0]);
+
+// Arms, elbows and blunt fists; left (image-right) hand relaxed, right holds club.
+link(armLeft,[0,2.48,0],[0,1.91,.02],.115,.09,5,M.skin);
+box(armLeft,[0,2.48,0],[.22,.18,.18],M.mail,[0,0,-.05]);
+link(armLeft,[0,1.91,.02],[0,1.48,.07],.09,.075,5,M.skin);
+box(armLeft,[0,1.47,.08],[.17,.17,.16],M.skinDark);
+box(armLeft,[0,1.35,.12],[.16,.20,.16],M.skin);
+link(armRight,[0,2.48,0],[0,1.91,.02],.115,.09,5,M.skin);
+box(armRight,[0,2.48,0],[.22,.18,.18],M.mail,[0,0,.05]);
+link(armRight,[0,1.91,.02],[0,1.53,.07],.09,.075,5,M.skin);
+box(armRight,[0,1.52,.07],[.17,.16,.16],M.skinDark);
+box(armRight,[0,1.40,.12],[.16,.20,.16],M.skin);
+armLeft.position.x=-.47; armRight.position.x=.47;
+armLeft.rotation.z=-.07; armRight.rotation.z=.08;
+
+// Shoulder mail caps.
+for(const s of [-1,1]){
+ const cap=mesh(new THREE.CylinderGeometry(.15,.13,.19,6),M.mail,torso,[s*.38,2.48,0],[0,0,s*.16]);
+ cap.scale.z=.75;
+}
+
+// Hip pouch on character's left side (viewer right).
+const pouch=new THREE.Group(); torso.add(pouch); pouch.position.set(.42,1.63,.02); pouch.rotation.z=-.12;
+box(pouch,[0,0,.02],[.25,.34,.18],M.leather,[0,0,0]);
+box(pouch,[0,.10,.12],[.27,.16,.055],M.leather);
+box(pouch,[0,.015,.15],[.24,.035,.025],M.leatherDark);
+box(pouch,[0,-.10,.12],[.06,.06,.025],M.gold);
+
+// Belt sash and hanging leather tabs.
+box(torso,[0,1.89,.30],[.78,.13,.06],M.leather);
+box(torso,[-.20,1.65,.34],[.08,.42,.04],M.red);
+box(torso,[.02,1.65,.34],[.07,.38,.04],M.red);
+box(torso,[.20,1.66,.34],[.07,.40,.04],M.red);
+
+// Necklace: two angular chain runs and a large faceted pendant.
+link(torso,[-.22,2.61,.23],[-.12,2.43,.29],.018,.018,4,M.gold);
+link(torso,[-.12,2.43,.29],[0,2.39,.30],.018,.018,4,M.gold);
+link(torso,[0,2.39,.30],[.13,2.43,.29],.018,.018,4,M.gold);
+link(torso,[.13,2.43,.29],[.22,2.61,.23],.018,.018,4,M.gold);
+wedge(torso,[0,2.27,.32],[.085,.055,.16],M.iron,[Math.PI/2,0,0]);
+box(torso,[0,2.28,.40],[.045,.10,.025],M.gold);
+
+// Right-hand iron cudgel, angled down and outward.
+const weapon=new THREE.Group(); dwarfGroup.add(weapon);
+weapon.position.set(-.70,1.43,.16); weapon.rotation.z=.56; weapon.rotation.x=-.10;
+cyl(weapon,0,.70,.045,.035,6,M.iron,[0,-.31,0]);
+cyl(weapon,0,.12,.105,.09,6,M.ironHi,[0,-.68,0]);
+cyl(weapon,0,.10,.07,.055,6,M.iron,[0,-.53,0]);
+cyl(weapon,0,.09,.06,.045,6,M.ironHi,[0,-.05,0]);
+box(weapon,[0,.02,0],[.09,.07,.09],M.leather);
+
+// Simple stone floor, dungeon wall panels and two torch sconces.
+const stone=mat(0x48463f), stone2=mat(0x393a37), grout=mat(0x242622);
+const floor=mesh(new THREE.PlaneGeometry(24,24),stone,scene,[0,-.015,0],[-Math.PI/2,0,0]);
+floor.receiveShadow=true;
+for(let i=-8;i<=8;i++){
+ box(scene,[i*.72,.003,0],[.018,.012,18],grout);
+ box(scene,[0,.004,i*.72],[18,.012,.018],grout);
+}
+const wall=box(scene,[0,2.1,-4.2],[12,4.2,.35],stone2);
+for(let y=0;y<5;y++) for(let x=-7;x<8;x++){
+ box(scene,[x*.72+(y%2)*.36,.38+y*.78,-3.99],[.69,.73,.045],stone,[0,0,0]);
+}
+function torch(x,y,z){
+ const g=new THREE.Group(); scene.add(g); g.position.set(x,y,z);
+ cyl(g,0,.42,.045,.035,5,M.leather,[0,-.18,0],[0,0,0]);
+ box(g,[0,.06,.02],[.18,.22,.12],M.iron);
+ const flame=mesh(new THREE.ConeGeometry(.10,.30,5),mat(0xff9b35),g,[0,.30,0]);
+ const glow=new THREE.PointLight(0xff8b36,1.1,4,2); glow.position.set(0,.35,.1); g.add(glow);
+}
+torch(-3.8,2.1,-3.65); torch(3.2,1.8,-3.7);
+
+// Dark low-poly plinth under the character.
+box(scene,[0,-.12,0],[1.9,.20,1.25],stone2);
+for(const s of [-1,1]) box(scene,[s*.91,-.12,0],[.05,.20,1.25],grout);
+
+dwarfGroup.position.y=.13;
+const clock=new THREE.Clock();
+function animate(){
+ requestAnimationFrame(animate);
+ const t=clock.getElapsedTime();
+ torso.scale.y=1+Math.sin(t*2.1)*.012;
+ torso.position.y=Math.sin(t*2.1)*.018;
+ armLeft.rotation.x=Math.sin(t*1.7)*.025;
+ armRight.rotation.x=Math.sin(t*1.7+.8)*.025;
+ headGroup.rotation.y=Math.sin(t*.7)*.025;
+ root.rotation.y=Math.sin(t*.22)*.12;
+ renderer.render(scene,camera);
+}
+animate();
+addEventListener('resize',()=>{
+ camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+ applyCameraOrbit();
+});
+</script>
+</body>
+</html>
